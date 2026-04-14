@@ -1,0 +1,285 @@
+<!doctype html>
+<html>
+
+<head>
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+</head>
+<style>
+   body {
+      margin: 0;
+   }
+
+   #react-container {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+   }
+</style>
+
+<body>
+   <div id="react-container"></div>
+</body>
+
+<script type="module">
+   /* Loading the DesignerManager from Kronos
+      If using an npm workspace you can also `npm install @jamplus/kronos` The package has a bundled .d.ts for typing
+   */
+   import DesignerManager from 'https://unpkg.com/@jamplus/kronos@latest/dist/DesignerManager.js';
+
+   /* This example will load our Hermes designer and initialize it directly from the ESM module*/
+   const hermesModuleUrl = 'https://mcstaging.jampaper.com/designer-frontend/hermes/latest/designer.js'
+
+   const BASE_URL = 'https://www.envelopes.com/rest/V1/';
+   /* We CDN this normally, but since this is a local html file without an origin our CORS hates it. Gonna just s3 for the example */
+   const S3_DATA_BASE_URL = 'https://jam-catalog-public.s3.us-east-2.amazonaws.com/prod/envelopes.com/';
+
+   /* Some helper functions. */
+
+   export const buildProductUriPathForSku = (sku) =>
+      'products/' +
+      (sku.length <= 3
+         ? `${sku}.json`
+         : `${sku.substring(0, 2).toUpperCase()}/${sku
+            .substring(2, 4)
+            .toUpperCase()}/${sku}.json`);
+
+   const getDesignIdParam = () => new URL(window.location.href).searchParams.get('designId');
+
+   const setDesignIdParam = (designId) => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('designId', designId);
+      window.history.replaceState(null, '', url);
+   };
+
+   const removeDesignIdParam = () => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('designId');
+      window.history.replaceState(null, '', url);
+   };
+
+   /* This is only for this integration example to our bypass CORS for example purposes.
+      Sites allowed to host will be added as an accepted origin */
+   const _fetch = window.fetch.bind(window);
+   window.fetch = (url, opts = {}) =>
+      _fetch(`http://localhost:8080/proxy?url=${encodeURIComponent(url)}`, opts);
+
+   export const getCoreProductDataForSku = async (baseUrl, sku) => {
+      const resp = await fetch(baseUrl + buildProductUriPathForSku(sku));
+      if (!resp.ok) return;
+      return await resp.json();
+   };
+
+   const fetchDesign = async (designId, token) => {
+      const resp = await fetch(`${BASE_URL}/V1/design/${designId}`, {
+         headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return undefined;
+      return await resp.json();
+   };
+
+   export const fetchBlankDesign = async (sku) => {
+      const resp = await fetch(`${BASE_URL}design/product/${sku}`)
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.design) return data.design;
+   };
+
+   export const getDesignerPricingForProductSku = async (sku) => {
+      const resp = await fetch(`${BASE_URL}design/product/adders/${sku}`)
+      if (!resp.ok) return;
+      return await resp.json();
+   };
+
+   export const getTextureForProductSku = async (sku) => {
+      const resp = await fetch(`${BASE_URL}design/product/texture/${sku}`)
+      if (!resp.ok) return;
+      const data = await resp.json();
+      /* Fall back to a generic b&w texture if the product doesn't have one */
+      return (typeof data?.texture?.image?.path === 'string')
+         ? data.texture.image.path
+         : 'https://jam-print-media.s3.us-east-2.amazonaws.com/jam-printing-media/TestImages/textures/bw.jpg';
+   };
+
+   /* This is an end user api key for a pdf tool we use called CHILI Publisher. We are in the process of eventually decomissioning it
+      For now it's ideal if the backend generates this and passes it; however these credentials+api-key is locked down on permissions to really only
+      load assets (fonts+template assets) so it's not the end of the world */
+   export const getChiliKey = async () => {
+      const resp = await fetch(
+         'https://cp-gzo-179.chili-publish.online/rest-api/v1.2/system/apikey?environmentNameOrURL=cp-gzo-179',
+         {
+            method: 'POST',
+            headers: {
+               'Content-Type': 'application/json',
+               Accept: 'application/json',
+            },
+            body: JSON.stringify({
+               userName: 'enduser_test',
+               password: '#67Az`).{p[#P?Qa8',
+            }),
+         }
+      );
+      const data = (await resp.text()) ?? '';
+      return data.match(/key="([^"]+)"/)?.[1] ?? '';
+   };
+
+   /* There is a public repo with all these types as Zed+TypeScript generated from our JSON Schema */
+   /* https://github.com/JAMBNC/ts-types-jam */
+   const product = await getCoreProductDataForSku(S3_DATA_BASE_URL, '1633173')
+   const designerPricing = await getDesignerPricingForProductSku(product.sku)
+   const productTexture = await getTextureForProductSku(product.sku)
+
+   const customerToken = undefined // This is undefined for guest right now, new backend will have JWT contexts for both.
+
+   /* If a designId is in the URL, resume that design; otherwise start from a blank template for the product */
+   let design;
+   const existingDesignId = getDesignIdParam();
+   if (existingDesignId) {
+      design = await fetchDesign(existingDesignId, customerToken);
+      if (design.success) initPayload.design = design;
+      else removeDesignIdParam();
+   } else {
+      design = await fetchBlankDesign(product.sku)
+   }
+
+   /* Merge the product texture into the designer config — product config takes precedence on everything else */
+   const configWithTexture = {
+      textures: {
+         background: {
+            src: productTexture,
+         },
+      },
+      ...product.customization.designerConfig
+   }
+
+   const initPayload = {
+      product,
+      design: {
+         success: true,
+         design,
+      },
+      config: configWithTexture,
+      pricing: designerPricing,
+      auth: {
+         chiliAuth: {
+            type: 'apiKey',
+            headerName: 'API-KEY',
+            key: await getChiliKey(),
+            in: 'header',
+         },
+      },
+      endpoints: {
+         colors: {
+            all: 'https://jam-catalog-public.s3.us-east-2.amazonaws.com/staging/envelopes.com/colors/colors.json',
+            palettes:
+               'https://jam-catalog-public.s3.us-east-2.amazonaws.com/staging/envelopes.com/colors/palettes.json',
+         },
+         vendor: {
+            colors:
+               'https://jam-catalog-public.s3.us-east-2.amazonaws.com/staging/envelopes.com/colors/vendorColors.json',
+         },
+         image: {
+            gallery: 'https://dev-jam.123envelopes.com/rest/V1/media',
+            upload: 'https://dev-jam.123envelopes.com/rest/V1/media',
+            delete: 'https://dev-jam.123envelopes.com/rest/V1/media/:mediaId',
+            rendition:
+               'https://dev-jam.123envelopes.com/rest/V1/media/:mediaId',
+         },
+         fonts: {
+            all: 'https://jam-frontends.s3.us-east-2.amazonaws.com/assets/fonts/all.json',
+            get: 'https://jam-frontends.s3.us-east-2.amazonaws.com/assets/fonts/:fontId',
+         },
+         imageReduction: {
+            enabled: true,
+            maxColors: 2,
+            reductionEndpointUrl:
+               'https://api.jamplus.com/v1/image/convert/tospotpdfandpng/',
+            recolorEndpointUrl: 'https://api.jamplus.com/v1/pdf/convert/recolor/',
+         },
+
+         uiLabels: {
+            'menubar.logo':
+               'https://www.envelopes.com/media/logo/stores/2/envSiteLogoNewHP.png',
+         },
+         metadata: {
+            designerInstanceCode:
+               new URLSearchParams(window.location.search)?.get('ico') ?? 'hermes',
+            initialQuantity: new URL(window.location.href).searchParams.has('qty')
+               ? parseFloat(
+                  new URL(window.location.href).searchParams.get('qty') ?? '0'
+               )
+               : undefined,
+            showTests: new URL(window.location.href).searchParams.has('showTests'),
+         },
+      }
+   }
+
+   /* Create the design iframe at the target, then initialize the designer with our initialization payload */
+   const designer = await DesignerManager.createDesigner({
+      container: document.getElementById('react-container'),
+      moduleUrl: hermesModuleUrl,
+   });
+   designer.init(initPayload);
+
+   /* Now you can wire up designer events. The designers uses events for specific operations to de-couple logic so that integrators can
+      choose to route how they want
+   */
+
+   /* Fired from the designer when an analytical tracking event occurs. On our integration posthog+GTM consumes. Integrator gets to choose tho
+      You can find the list all events and their payload body on Confluence
+   */
+   designer.on('analytics', (payload) =>
+      console.log('ANALYTICS: ', payload)
+   );
+
+   /* Fires when the auto-save or manual user save is triggered with the design state data.*/
+   designer.on('save', async (savePayload) => {
+      console.log('Saving Design...');
+      /* Pass the designId if we have one so the backend updates rather than creates */
+      const currentDesignId = new URL(window.location.href).searchParams.get(
+         'designId'
+      );
+      if (currentDesignId) savePayload.designId = currentDesignId;
+      const resp = await fetch(`${BASE_URL}/V1/design`, {
+         method: 'POST',
+         headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${customerToken}`,
+         },
+         body: JSON.stringify({ data: savePayload }),
+      });
+      if (!resp.ok) {
+         designer.emit('saved', {
+            success: false,
+            error: 'An unknown error has occurred',
+         });
+         return;
+      }
+      const data = await resp.json();
+      designer.emit('saved', data);
+      if (data.designId) {
+         setDesignIdParam(data.designId);
+      }
+   });
+
+   /* Fires when the user wants to review their design, the next step button to leave the designer */
+   designer.on('review', ({ product, quantity }) => {
+      if (!product) {
+         /* Have some other fallback */
+         return;
+      }
+      const designId = getDesignIdParam();
+      const baseUrl = product.url.find((url) => url.urlType === 'product');
+      if (!baseUrl || !designId) return;
+      const url = new URL(window.location.origin + baseUrl.url);
+      url.searchParams.set('design_id', designId);
+      url.searchParams.set('qty', quantity);
+      window.location.href = url.toString();
+   });
+   designer.on('persistence', ({ isDirty }) => {
+      console.log(`Design is ${!isDirty ? 'not ' : ''}dirty`);
+   });
+</script>
+
+</html>
