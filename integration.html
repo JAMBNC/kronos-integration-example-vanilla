@@ -102,28 +102,6 @@
          : 'https://jam-print-media.s3.us-east-2.amazonaws.com/jam-printing-media/TestImages/textures/bw.jpg';
    };
 
-   /* This is an end user api key for a pdf tool we use called CHILI Publisher. We are in the process of eventually decomissioning it
-      For now it's ideal if the backend generates this and passes it; however these credentials+api-key is locked down on permissions to really only
-      load assets (fonts+template assets) so it's not the end of the world */
-   export const getChiliKey = async () => {
-      const resp = await fetch(
-         'https://cp-gzo-179.chili-publish.online/rest-api/v1.2/system/apikey?environmentNameOrURL=cp-gzo-179',
-         {
-            method: 'POST',
-            headers: {
-               'Content-Type': 'application/json',
-               Accept: 'application/json',
-            },
-            body: JSON.stringify({
-               userName: 'enduser_test',
-               password: '#67Az`).{p[#P?Qa8',
-            }),
-         }
-      );
-      const data = (await resp.text()) ?? '';
-      return data.match(/key="([^"]+)"/)?.[1] ?? '';
-   };
-
    /* There is a public repo with all these types as Zed+TypeScript generated from our JSON Schema */
    /* https://github.com/JAMBNC/ts-types-jam */
    const product = await getCoreProductDataForSku(S3_DATA_BASE_URL, '1633173')
@@ -161,14 +139,7 @@
       },
       config: configWithTexture,
       pricing: designerPricing,
-      auth: {
-         chiliAuth: {
-            type: 'apiKey',
-            headerName: 'API-KEY',
-            key: await getChiliKey(),
-            in: 'header',
-         },
-      },
+      auth: {},
       endpoints: {
          colors: {
             all: 'https://jam-catalog-public.s3.us-east-2.amazonaws.com/staging/envelopes.com/colors/colors.json',
